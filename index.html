@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SGV - Controle de Captação de Veículos</title>
+    
+    <script src="https://cdn.tailwindcss.com?plugins=typography,forms"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
+    <script src="https://npmcdn.com/flatpickr/dist/l10n/pt.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <style>
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        .kanban-col { min-height: 200px; }
+        .dragging { opacity: 0.5; }
+        .drag-over { background-color: #f1f5f9; border: 2px dashed #94a3b8; }
+        
+        .toast-enter { animation: slideIn 0.3s ease-out forwards; }
+        @keyframes slideIn { from { transform: translateX(100%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+        
+        /* Ajuste fino para o Markdown renderizado */
+        .prose p { margin-top: 0.25em; margin-bottom: 0.25em; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 h-screen overflow-hidden flex flex-col font-sans">
+
+    <!-- Toast Container -->
+    <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- AUTH VIEW -->
+    <div id="authView" class="flex-1 flex items-center justify-center bg-slate-900 absolute inset-0 z-40 transition-opacity duration-300">
+        <div class="bg-white p-8 rounded-2xl shadow-2xl w-full max-w-md relative overflow-hidden">
+            <div class="absolute top-0 left-0 w-full h-2 bg-indigo-600"></div>
+            <div class="flex items-center gap-3 mb-8">
+                <i class="ph-fill ph-truck text-4xl text-indigo-600"></i>
+                <h1 class="text-2xl font-bold text-slate-800">SGV Captação</h1>
+            </div>
+            
+            <form id="authForm" class="flex flex-col gap-4">
+                <div>
+                    <label class="block text-sm font-medium text-slate-600 mb-1">Email Corporativo</label>
+                    <input type="email" id="authEmail" required class="w-full rounded-lg border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-slate-600 mb-1">Senha</label>
+                    <input type="password" id="authPassword" required class="w-full rounded-lg border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                </div>
+                
+                <div id="registerFields" class="hidden flex flex-col gap-4 mt-2">
+                    <div>
+                        <label class="block text-sm font-medium text-slate-600 mb-1">Perfil de Acesso</label>
+                        <select id="authRole" class="w-full rounded-lg border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                            <option value="comercial">Comercial (Requisição)</option>
+                            <option value="operacional">Operacional (Captação)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button type="submit" id="authBtnSubmit" class="mt-4 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-lg transition-colors flex justify-center items-center gap-2">
+                    <span>Entrar</span>
+                </button>
+            </form>
+            <div class="mt-6 text-center text-sm text-slate-500">
+                <a href="#" id="toggleAuthMode" class="text-indigo-600 hover:underline">Criar uma conta nova</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN APP VIEW -->
+    <div id="appView" class="hidden h-screen flex flex-col">
+        <!-- Header -->
+        <header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between shrink-0">
+            <div class="flex items-center gap-4">
+                <div class="p-2 bg-indigo-100 rounded-lg">
+                    <i class="ph-fill ph-truck text-2xl text-indigo-600"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-lg leading-tight">Painel de Captação</h1>
+                    <p class="text-xs text-slate-500 font-medium tracking-wide uppercase" id="userRoleBadge">...</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-4">
+                <span id="userEmailLabel" class="text-sm font-medium text-slate-600"></span>
+                <button id="btnLogoff" class="text-slate-400 hover:text-red-500 transition-colors p-2 rounded-lg hover:bg-slate-100" title="Sair">
+                    <i class="ph ph-sign-out text-xl"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Content Layout -->
+        <main class="flex-1 flex overflow-hidden">
+            <!-- Sidebar / Projects List -->
+            <aside class="w-1/3 max-w-sm bg-slate-50 border-r border-slate-200 flex flex-col h-full z-10 shadow-[4px_0_24px_rgba(0,0,0,0.02)]">
+                <div class="p-4 border-b border-slate-200 bg-white space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h2 class="font-bold text-slate-800">Projetos</h2>
+                        <button id="btnNewProject" class="bg-indigo-600 hover:bg-indigo-700 text-white p-1.5 rounded-md shadow-sm transition-colors" title="Novo Projeto">
+                            <i class="ph ph-plus font-bold"></i>
+                        </button>
+                    </div>
+                    <!-- Autocomplete / Filter Search -->
+                    <div class="relative">
+                        <i class="ph ph-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                        <input type="text" id="projectSearch" placeholder="Filtrar projetos..." class="w-full pl-9 pr-4 py-2 text-sm bg-slate-100 border-transparent rounded-lg focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 transition-all">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="showArchived" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                        <label for="showArchived" class="text-xs font-medium text-slate-600">Mostrar Arquivados</label>
+                    </div>
+                </div>
+                <div id="projectsList" class="flex-1 overflow-y-auto p-3 space-y-2">
+                    <!-- Project items injected here -->
+                </div>
+            </aside>
+
+            <!-- Workspace / Project Details & Kanban -->
+            <section class="flex-1 flex flex-col h-full bg-slate-100/50">
+                <div id="emptyWorkspace" class="flex-1 flex flex-col items-center justify-center text-slate-400">
+                    <i class="ph-duotone ph-folder-open text-6xl mb-4"></i>
+                    <p class="font-medium">Selecione um projeto para gerenciar captações</p>
+                </div>
+                
+                <div id="projectWorkspace" class="hidden flex-1 flex flex-col h-full overflow-hidden relative">
+                    <!-- Loading overlay -->
+                    <div id="workspaceLoading" class="hidden absolute inset-0 bg-white/80 backdrop-blur-sm z-20 flex items-center justify-center">
+                        <i class="ph ph-spinner-gap animate-spin text-4xl text-indigo-600"></i>
+                    </div>
+
+                    <!-- Project Header -->
+                    <div class="bg-white px-8 py-6 border-b border-slate-200 shrink-0">
+                        <div class="flex items-start justify-between">
+                            <div class="flex-1 mr-6">
+                                <div class="flex items-center gap-3 mb-2">
+                                    <span id="wType" class="text-xs font-bold px-2 py-1 rounded bg-indigo-100 text-indigo-700 uppercase tracking-wide"></span>
+                                    <span id="wStatusBadge" class="text-xs font-bold px-2 py-1 rounded hidden uppercase tracking-wide"></span>
+                                </div>
+                                <h2 id="wTitle" class="text-2xl font-bold text-slate-800 mb-1"></h2>
+                                <p id="wReq" class="text-sm text-slate-500 max-w-3xl line-clamp-2 mb-3"></p>
+                                
+                                <div class="flex flex-wrap gap-4 text-sm bg-slate-50 p-3 rounded-lg border border-slate-100">
+                                    <div><strong class="text-slate-700">Receita:</strong> <span id="wRev" class="text-slate-600"></span></div>
+                                    <div><strong class="text-slate-700">Custo:</strong> <span id="wCost" class="text-slate-600"></span></div>
+                                    <div class="w-full h-px bg-slate-200"></div>
+                                    <div class="flex flex-wrap gap-2 items-center">
+                                        <button onclick="openEditProject()" class="text-indigo-600 hover:text-indigo-800 font-medium flex items-center gap-1"><i class="ph ph-pencil-simple"></i> Editar Escopo</button>
+                                        <span class="text-slate-300">|</span>
+                                        <button onclick="openHistory()" class="text-slate-600 hover:text-slate-800 font-medium flex items-center gap-1"><i class="ph ph-clock-counter-clockwise"></i> Histórico</button>
+                                        <span class="text-slate-300">|</span>
+                                        <button onclick="openOutreach()" class="text-blue-600 hover:text-blue-800 font-medium flex items-center gap-1"><i class="ph ph-megaphone"></i> Divulgação</button>
+                                        <span class="text-slate-300">|</span>
+                                        <button onclick="openProjectChat()" class="text-emerald-600 hover:text-emerald-800 font-medium flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-100"><i class="ph ph-chats-teardrop"></i> Chat do Projeto</button>
+                                        <span class="text-slate-300 ml-1">|</span>
+                                        <button id="btnArchiveProject" onclick="archiveProject()" class="text-red-600 hover:text-red-800 font-medium flex items-center gap-1"><i class="ph ph-archive"></i> Arquivar</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="flex gap-4 text-right shrink-0">
+                                <div class="bg-slate-50 border border-slate-100 rounded-lg p-3 text-center min-w-[100px]">
+                                    <p class="text-xs text-slate-500 font-medium uppercase mb-1">Meta</p>
+                                    <p class="text-xl font-bold text-slate-800" id="wTarget">0</p>
+                                </div>
+                                <div class="bg-indigo-50 border border-indigo-100 rounded-lg p-3 text-center min-w-[100px]">
+                                    <p class="text-xs text-indigo-500 font-medium uppercase mb-1">Captados</p>
+                                    <p class="text-xl font-bold text-indigo-700" id="wCaptured">0</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Kanban Board -->
+                    <div class="flex-1 overflow-x-auto p-6">
+                        <div class="flex items-start gap-6 h-full min-w-[800px]">
+                            <!-- Column 1 -->
+                            <div class="flex-1 bg-slate-200/50 rounded-xl flex flex-col h-full max-h-full overflow-hidden border border-slate-200">
+                                <div class="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-100/50">
+                                    <h3 class="font-bold text-slate-700 flex items-center gap-2">
+                                        <i class="ph ph-handshake text-amber-500"></i> Negociação
+                                    </h3>
+                                    <span class="text-xs font-bold bg-slate-200 text-slate-600 py-1 px-2 rounded-full" id="count_negociacao">0</span>
+                                </div>
+                                <div class="p-3 flex-1 overflow-y-auto space-y-3 kanban-col" data-status="negociacao" id="col_negociacao"></div>
+                                <div class="p-3 bg-white/50 border-t border-slate-200 oper-only hidden">
+                                    <button onclick="openVehicleModal('negociacao')" class="w-full py-2 text-sm text-slate-500 hover:text-indigo-600 hover:bg-white rounded-lg transition-colors border border-dashed border-slate-300 font-medium flex justify-center items-center gap-1">
+                                        <i class="ph ph-plus"></i> Adicionar Veículo
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Column 2 -->
+                            <div class="flex-1 bg-slate-200/50 rounded-xl flex flex-col h-full max-h-full overflow-hidden border border-slate-200">
+                                <div class="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-100/50">
+                                    <h3 class="font-bold text-slate-700 flex items-center gap-2">
+                                        <i class="ph ph-file-text text-purple-500"></i> Cadastro
+                                    </h3>
+                                    <span class="text-xs font-bold bg-slate-200 text-slate-600 py-1 px-2 rounded-full" id="count_cadastro">0</span>
+                                </div>
+                                <div class="p-3 flex-1 overflow-y-auto space-y-3 kanban-col" data-status="cadastro" id="col_cadastro"></div>
+                            </div>
+
+                            <!-- Column 3 -->
+                            <div class="flex-1 bg-emerald-50/60 rounded-xl flex flex-col h-full max-h-full overflow-hidden border border-emerald-200">
+                                <div class="p-4 border-b border-emerald-200 flex justify-between items-center bg-emerald-100/50">
+                                    <h3 class="font-bold text-emerald-800 flex items-center gap-2">
+                                        <i class="ph-fill ph-check-circle text-emerald-500"></i> Aprovado
+                                    </h3>
+                                    <span class="text-xs font-bold bg-emerald-200 text-emerald-700 py-1 px-2 rounded-full" id="count_aprovado">0</span>
+                                </div>
+                                <div class="p-3 flex-1 overflow-y-auto space-y-3 kanban-col" data-status="aprovado" id="col_aprovado"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- MODAL: CHAT DO PROJETO -->
+    <div id="modalProjectChat" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl h-[85vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-emerald-50">
+                <h2 class="text-lg font-bold text-emerald-800 flex items-center gap-2"><i class="ph-fill ph-chats-teardrop text-emerald-600"></i> Chat do Projeto</h2>
+                <button class="text-emerald-500 hover:text-emerald-700" onclick="closeModal('modalProjectChat')"><i class="ph ph-x text-xl"></i></button>
+            </div>
+            
+            <div id="projectChatContainer" class="flex-1 overflow-y-auto p-6 bg-slate-50 space-y-4">
+                <!-- Comentários injetados aqui -->
+            </div>
+
+            <div class="p-4 border-t border-slate-200 bg-white">
+                <label class="block text-xs font-bold text-slate-500 mb-1">Adicionar Mensagem (suporta Markdown)</label>
+                <div class="flex gap-2 items-end">
+                    <textarea id="p_new_comment" rows="2" class="flex-1 rounded-lg border-slate-300 focus:ring-emerald-500 focus:border-emerald-500 text-sm" placeholder="Escreva algo..."></textarea>
+                    <button id="btnSendPComment" onclick="addProjectComment()" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition-colors shadow-sm flex items-center gap-2">
+                        <i class="ph ph-paper-plane-right"></i> Enviar
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: PROJECT FORM (CREATE/EDIT) -->
+    <div id="modalProject" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2" id="modalProjectTitle"><i class="ph ph-folder-plus text-indigo-600"></i> Escopo de Projeto</h2>
+                <button class="text-slate-400 hover:text-slate-600" onclick="closeModal('modalProject')"><i class="ph ph-x text-xl"></i></button>
+            </div>
+            <form id="formProject" class="p-6 overflow-y-auto flex-1 space-y-5">
+                <input type="hidden" id="p_id_edit">
+                <div class="grid grid-cols-2 gap-4">
+                    <div class="col-span-2">
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Título do Projeto</label>
+                        <input type="text" id="p_title" required class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Tipo da Requisição</label>
+                        <select id="p_req_type" required class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                            <option value="nova_operacao">Nova Operação</option>
+                            <option value="ampliacao">Ampliação</option>
+                            <option value="substituicao">Substituição</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Número de Veículos</label>
+                        <input type="number" id="p_target" min="1" value="1" required class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div class="col-span-2">
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Requisitos Operacionais</label>
+                        <textarea id="p_req" rows="2" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Valores de Receita</label>
+                        <input type="text" id="p_rev" placeholder="Ex: R$ 5.000 fixo + variável" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Valores de Custo (Ao cooperado)</label>
+                        <input type="text" id="p_cost" placeholder="Ex: R$ 3.500,00" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">Duração</label>
+                        <select id="p_dur_type" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                            <option value="indeterminado">Indeterminado</option>
+                            <option value="determinado">Determinado</option>
+                        </select>
+                    </div>
+                    <div class="flex gap-2">
+                        <div class="flex-1">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Início</label>
+                            <input type="text" id="p_start" class="datepicker w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500" placeholder="Selecionar...">
+                        </div>
+                        <div class="flex-1">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Fim (se aplicável)</label>
+                            <input type="text" id="p_end" class="datepicker w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500" placeholder="Selecionar...">
+                        </div>
+                    </div>
+                </div>
+            </form>
+            <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-3">
+                <button type="button" onclick="closeModal('modalProject')" class="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-medium transition-colors">Cancelar</button>
+                <button type="button" onclick="saveProject()" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors shadow-sm" id="btnSaveProject">Salvar Projeto</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: HISTÓRICO -->
+    <div id="modalHistory" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2"><i class="ph ph-clock-counter-clockwise text-indigo-600"></i> Histórico de Alterações</h2>
+                <button class="text-slate-400 hover:text-slate-600" onclick="closeModal('modalHistory')"><i class="ph ph-x text-xl"></i></button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-1 bg-slate-50">
+                <div class="relative border-l-2 border-indigo-200 ml-3 space-y-6" id="historyTimeline">
+                    <!-- Injetado via JS -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: DIVULGAÇÃO -->
+    <div id="modalOutreach" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2"><i class="ph ph-megaphone text-blue-600"></i> Canais de Divulgação</h2>
+                <button class="text-slate-400 hover:text-slate-600" onclick="closeModal('modalOutreach')"><i class="ph ph-x text-xl"></i></button>
+            </div>
+            <div class="p-6 overflow-y-auto flex-1">
+                <p class="text-sm text-slate-500 mb-4">Marque os canais e ações utilizadas para captação de veículos neste projeto.</p>
+                <div class="space-y-3" id="outreachOptions">
+                    <label class="flex items-center gap-3 p-3 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                        <input type="checkbox" value="Grupos de WhatsApp" class="rounded text-indigo-600 focus:ring-indigo-500 w-5 h-5">
+                        <span class="font-medium text-slate-700">Grupos de WhatsApp</span>
+                    </label>
+                    <label class="flex items-center gap-3 p-3 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                        <input type="checkbox" value="Portal de Vagas" class="rounded text-indigo-600 focus:ring-indigo-500 w-5 h-5">
+                        <span class="font-medium text-slate-700">Portal da Empresa</span>
+                    </label>
+                    <label class="flex items-center gap-3 p-3 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                        <input type="checkbox" value="E-mail Marketing" class="rounded text-indigo-600 focus:ring-indigo-500 w-5 h-5">
+                        <span class="font-medium text-slate-700">E-mail Marketing</span>
+                    </label>
+                    <label class="flex items-center gap-3 p-3 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                        <input type="checkbox" value="Indicações" class="rounded text-indigo-600 focus:ring-indigo-500 w-5 h-5">
+                        <span class="font-medium text-slate-700">Indicações da Frota</span>
+                    </label>
+                    <label class="flex items-center gap-3 p-3 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                        <input type="checkbox" value="Redes Sociais" class="rounded text-indigo-600 focus:ring-indigo-500 w-5 h-5">
+                        <span class="font-medium text-slate-700">Redes Sociais (Ads)</span>
+                    </label>
+                </div>
+            </div>
+            <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-3">
+                <button type="button" onclick="closeModal('modalOutreach')" class="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-medium transition-colors">Cancelar</button>
+                <button type="button" onclick="saveOutreach()" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors shadow-sm" id="btnSaveOutreach">Salvar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: VEHICLE CAPTATION -->
+    <div id="modalVehicle" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-xl w-full max-w-5xl max-h-[95vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 shrink-0">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2" id="v_modal_title"><i class="ph ph-truck text-indigo-600"></i> Ficha de Captação</h2>
+                <button class="text-slate-400 hover:text-slate-600" onclick="closeModal('modalVehicle')"><i class="ph ph-x text-xl"></i></button>
+            </div>
+            <div class="flex-1 overflow-hidden flex flex-col md:flex-row">
+                <!-- Data Form -->
+                <form id="formVehicle" class="p-6 overflow-y-auto w-full md:w-1/2 border-r border-slate-200 bg-white">
+                    <input type="hidden" id="v_id">
+                    <input type="hidden" id="v_status">
+                    
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Nome do Cooperado / Empresa</label>
+                            <input type="text" id="v_name" required class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">Placa(s)</label>
+                                <input type="text" id="v_plates" required placeholder="ABC-1234" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500 uppercase">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">Valor Negociado (R$)</label>
+                                <input type="number" step="0.01" id="v_value" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">Previsão Início</label>
+                                <input type="text" id="v_start" class="datepicker w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500" placeholder="Selecionar...">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-1">Condições</label>
+                                <select id="v_cond_type" onchange="toggleCustomCond()" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500">
+                                    <option value="padrao">Padrão do Projeto</option>
+                                    <option value="diferenciada">Diferenciada</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div id="div_custom_cond" class="hidden">
+                            <label class="block text-sm font-medium text-slate-700 mb-1">Detalhes da Condição Diferenciada</label>
+                            <input type="text" id="v_custom" class="w-full rounded-lg border-amber-300 bg-amber-50 focus:ring-amber-500 focus:border-amber-500">
+                        </div>
+                    </div>
+                </form>
+                
+                <!-- Vehicle Timeline / Observations -->
+                <div class="flex-1 flex flex-col bg-slate-50 min-w-[350px]">
+                    <div class="px-4 py-3 border-b border-slate-200 bg-slate-100 flex justify-between items-center shrink-0">
+                        <span class="text-sm font-bold text-slate-600 flex items-center gap-1"><i class="ph ph-list-dashes"></i> Histórico do Veículo</span>
+                    </div>
+                    
+                    <div id="v_obs_timeline" class="flex-1 p-4 overflow-y-auto space-y-4">
+                        <!-- Comentários injetados aqui -->
+                    </div>
+
+                    <div class="p-4 border-t border-slate-200 bg-white shrink-0">
+                        <div id="v_obs_input_area">
+                            <label class="block text-xs font-bold text-slate-500 mb-1">Nova Anotação (Markdown)</label>
+                            <textarea id="v_new_obs" rows="2" class="w-full rounded-lg border-slate-300 focus:ring-indigo-500 focus:border-indigo-500 text-sm" placeholder="Ex: Negociação travada por conta de..."></textarea>
+                            <div class="flex justify-end mt-2">
+                                <button id="btnSendVObs" onclick="addVehicleObservation()" class="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-medium transition-colors text-sm flex items-center gap-2">
+                                    Registrar
+                                </button>
+                            </div>
+                        </div>
+                        <div id="v_obs_disabled_msg" class="hidden text-center text-sm text-slate-500 py-3 bg-slate-50 rounded border border-dashed border-slate-300">
+                            Salve a ficha deste veículo pela primeira vez para liberar as anotações.
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-between gap-3 items-center shrink-0">
+                <div id="v_status_badge" class="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider"></div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="closeModal('modalVehicle')" class="px-4 py-2 text-slate-600 hover:bg-slate-200 rounded-lg font-medium transition-colors">Cancelar</button>
+                    <button type="button" id="btnSaveVehicle" onclick="saveVehicle()" class="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors shadow-sm oper-only">Salvar Ficha</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // CONFIGURAÇÕES SUPABASE
+        // ==========================================
+        const SUPABASE_URL = 'https://eexgvcftkekurshyjgwb.supabase.co';
+        const SUPABASE_KEY = 'sb_publishable_LFj_J84lo3y_T1PUPK1omQ_eYXesBEf';
+        const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        // Estado da Aplicação
+        let currentUser = null;
+        let currentProfile = null;
+        let activeProjects = [];
+        let activeVehicles = [];
+        let selectedProjectId = null;
+        let isRegistering = false;
+
+        // ==========================================
+        // UTILITÁRIOS & UI
+        // ==========================================
+        function showToast(title, message, type = 'success') {
+            const colors = {
+                success: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+                error: 'bg-red-50 border-red-200 text-red-800',
+                info: 'bg-blue-50 border-blue-200 text-blue-800'
+            };
+            const icons = {
+                success: '<i class="ph-fill ph-check-circle text-emerald-500 text-xl"></i>',
+                error: '<i class="ph-fill ph-warning-circle text-red-500 text-xl"></i>',
+                info: '<i class="ph-fill ph-info text-blue-500 text-xl"></i>'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `p-4 rounded-xl border shadow-lg flex items-start gap-3 w-80 toast-enter ${colors[type]}`;
+            toast.innerHTML = `
+                ${icons[type]}
+                <div>
+                    <h4 class="font-bold text-sm">${title}</h4>
+                    <p class="text-xs mt-1 opacity-90">${message}</p>
+                </div>
+            `;
+            document.getElementById('toastContainer').appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(-10px)';
+                toast.style.transition = 'all 0.3s';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        function formatDate(dateStr) {
+            if (!dateStr) return '-';
+            const [y, m, d] = dateStr.substring(0,10).split('-');
+            return `${d}/${m}/${y}`;
+        }
+        
+        function formatDateTime(dateStr) {
+            if (!dateStr) return '-';
+            const d = new Date(dateStr);
+            return d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+        }
+
+        function toBRL(val) {
+            if(!val) return '-';
+            return parseFloat(val).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+        }
+
+        function initDatepickers() {
+            flatpickr(".datepicker", {
+                dateFormat: "Y-m-d",
+                locale: "pt",
+                altInput: true,
+                altFormat: "d/m/Y"
+            });
+        }
+
+        // ==========================================
+        // AUTENTICAÇÃO
+        // ==========================================
+        document.getElementById('toggleAuthMode').addEventListener('click', (e) => {
+            e.preventDefault();
+            isRegistering = !isRegistering;
+            document.getElementById('registerFields').classList.toggle('hidden', !isRegistering);
+            document.getElementById('authBtnSubmit').innerHTML = isRegistering ? 'Criar Conta' : 'Entrar';
+            e.target.innerText = isRegistering ? 'Já tenho uma conta' : 'Criar uma conta nova';
+        });
+
+        document.getElementById('authForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const email = document.getElementById('authEmail').value;
+            const password = document.getElementById('authPassword').value;
+            const role = document.getElementById('authRole').value;
+            const btn = document.getElementById('authBtnSubmit');
+            
+            btn.disabled = true;
+            btn.innerHTML = '<i class="ph ph-spinner-gap animate-spin"></i> Processando...';
+
+            try {
+                if (isRegistering) {
+                    const { data, error } = await supabaseClient.auth.signUp({
+                        email, password, options: { data: { role: role } }
+                    });
+                    if (error) throw error;
+                    showToast('Sucesso', 'Conta criada! Você já está logado.', 'success');
+                } else {
+                    const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+                    if (error) throw error;
+                    showToast('Bem-vindo', 'Login realizado com sucesso.', 'success');
+                }
+                checkAuth();
+            } catch (err) {
+                showToast('Erro de Autenticação', err.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = isRegistering ? 'Criar Conta' : 'Entrar';
+            }
+        });
+
+        document.getElementById('btnLogoff').addEventListener('click', async () => {
+            await supabaseClient.auth.signOut();
+            checkAuth();
+        });
+
+        async function checkAuth() {
+            const { data: { session } } = await supabaseClient.auth.getSession();
+            if (session) {
+                currentUser = session.user;
+                document.getElementById('authView').classList.add('hidden');
+                document.getElementById('appView').classList.remove('hidden');
+                document.getElementById('userEmailLabel').innerText = currentUser.email;
+                await fetchProfile();
+                initApp();
+            } else {
+                document.getElementById('authView').classList.remove('hidden');
+                document.getElementById('appView').classList.add('hidden');
+                currentUser = null;
+                currentProfile = null;
+            }
+        }
+
+        async function fetchProfile() {
+            const { data, error } = await supabaseClient.rpc('api_get_my_profile');
+            if (data && data.length > 0) {
+                currentProfile = data[0];
+                const isComercial = currentProfile.role === 'comercial';
+                
+                document.getElementById('userRoleBadge').innerText = isComercial ? 'Comercial' : 'Operacional';
+                document.getElementById('userRoleBadge').className = `text-xs font-bold px-2 py-0.5 rounded ${isComercial ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700'}`;
+                
+                if(isComercial) {
+                    document.querySelectorAll('.oper-only').forEach(el => el.classList.add('hidden'));
+                } else {
+                    document.querySelectorAll('.oper-only').forEach(el => el.classList.remove('hidden'));
+                }
+            }
+        }
+
+        // ==========================================
+        // APP LOGIC - PROJETOS
+        // ==========================================
+        async function initApp() {
+            initDatepickers();
+            setupSearchFilter();
+            setupDragAndDrop();
+            
+            document.getElementById('showArchived').addEventListener('change', () => {
+                renderProjectsList(activeProjects);
+            });
+            
+            await loadProjects();
+        }
+        
+        async function loadProjects() {
+            const { data, error } = await supabaseClient.rpc('api_get_projects');
+            if (error) {
+                showToast('Erro', 'Falha ao carregar projetos', 'error');
+                return;
+            }
+            activeProjects = data || [];
+            renderProjectsList(activeProjects);
+        }
+
+        function renderProjectsList(projects) {
+            const list = document.getElementById('projectsList');
+            list.innerHTML = '';
+            
+            const searchTerm = document.getElementById('projectSearch').value.toLowerCase();
+            const showArchived = document.getElementById('showArchived').checked;
+
+            const filtered = projects.filter(p => {
+                const matchSearch = p.title.toLowerCase().includes(searchTerm) || (p.requirements && p.requirements.toLowerCase().includes(searchTerm));
+                const matchStatus = showArchived ? true : p.status !== 'arquivado';
+                return matchSearch && matchStatus;
+            });
+
+            if(filtered.length === 0) {
+                list.innerHTML = '<p class="text-sm text-slate-400 text-center py-4">Nenhum projeto encontrado.</p>';
+                return;
+            }
+
+            filtered.forEach(p => {
+                const types = {
+                    'nova_operacao': { lbl: 'Nova Operação', col: 'text-emerald-600 bg-emerald-50' },
+                    'ampliacao': { lbl: 'Ampliação', col: 'text-blue-600 bg-blue-50' },
+                    'substituicao': { lbl: 'Substituição', col: 'text-orange-600 bg-orange-50' }
+                };
+                const t = types[p.req_type] || { lbl: p.req_type, col: 'bg-slate-100' };
+                const isSelected = p.id === selectedProjectId;
+                const isArchived = p.status === 'arquivado';
+
+                const div = document.createElement('div');
+                div.className = `p-3 rounded-xl border cursor-pointer transition-all hover:border-indigo-300 hover:shadow-md ${isSelected ? 'border-indigo-500 bg-indigo-50/50 shadow-sm ring-1 ring-indigo-500' : 'border-slate-200 bg-white'} ${isArchived ? 'opacity-70' : ''}`;
+                div.onclick = () => selectProject(p.id);
+                
+                div.innerHTML = `
+                    <div class="flex justify-between items-start mb-2">
+                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${t.col}">${t.lbl}</span>
+                        <span class="text-xs text-slate-400" title="Criado em">${formatDate(p.created_at)}</span>
+                    </div>
+                    <h4 class="font-bold text-slate-800 text-sm mb-2 line-clamp-1 flex items-center gap-1">
+                        ${isArchived ? '<i class="ph-fill ph-archive text-slate-400"></i>' : ''} ${p.title}
+                    </h4>
+                    
+                    <!-- Contadores Individuais por Status -->
+                    <div class="flex items-center gap-1.5 mt-3 flex-wrap">
+                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 border border-amber-200" title="Em Negociação">Neg: ${p.negociacao_count || 0}</span>
+                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 border border-purple-200" title="Em Cadastro">Cad: ${p.cadastro_count || 0}</span>
+                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 border border-emerald-200" title="Aprovados">Apr: ${p.aprovado_count || 0}</span>
+                        
+                        <span class="ml-auto text-xs font-medium text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded" title="Total Captados x Meta">${p.captured_count}/${p.target_vehicles}</span>
+                    </div>
+                `;
+                list.appendChild(div);
+            });
+        }
+
+        function setupSearchFilter() {
+            document.getElementById('projectSearch').addEventListener('input', () => renderProjectsList(activeProjects));
+        }
+
+        document.getElementById('btnNewProject').addEventListener('click', () => {
+            document.getElementById('formProject').reset();
+            document.getElementById('p_id_edit').value = '';
+            document.getElementById('modalProjectTitle').innerHTML = '<i class="ph ph-folder-plus text-indigo-600"></i> Novo Projeto';
+            document.getElementById('modalProject').classList.remove('hidden');
+        });
+
+        function getProjectDiff(oldP, newP) {
+            let diffs = [];
+            if(oldP.title !== newP.p_title) diffs.push(`Título: '${oldP.title}' para '${newP.p_title}'`);
+            if(oldP.target_vehicles != newP.p_target_vehicles) diffs.push(`Meta: '${oldP.target_vehicles}' para '${newP.p_target_vehicles}'`);
+            if((oldP.revenue_value||'') !== newP.p_revenue_value) diffs.push(`Receita atualizada`);
+            if((oldP.cost_value||'') !== newP.p_cost_value) diffs.push(`Custo atualizado`);
+            if((oldP.requirements||'') !== newP.p_requirements) diffs.push(`Requisitos atualizados`);
+            return diffs.join('; ');
+        }
+
+        async function saveProject() {
+            const btn = document.getElementById('btnSaveProject');
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i>';
+            btn.disabled = true;
+
+            const editId = document.getElementById('p_id_edit').value;
+
+            const payload = {
+                p_title: document.getElementById('p_title').value,
+                p_req_type: document.getElementById('p_req_type').value,
+                p_requirements: document.getElementById('p_req').value,
+                p_target_vehicles: parseInt(document.getElementById('p_target').value),
+                p_revenue_value: document.getElementById('p_rev').value,
+                p_cost_value: document.getElementById('p_cost').value,
+                p_duration_type: document.getElementById('p_dur_type').value,
+                p_start_date: document.getElementById('p_start').value || null,
+                p_end_date: document.getElementById('p_end').value || null,
+            };
+
+            try {
+                if(editId) {
+                    const oldProj = activeProjects.find(p => p.id === editId);
+                    payload.p_id = editId;
+                    payload.p_history_details = getProjectDiff(oldProj, payload);
+                    const { error } = await supabaseClient.rpc('api_update_project', payload);
+                    if (error) throw error;
+                    showToast('Sucesso', 'Projeto atualizado!', 'success');
+                } else {
+                    const { error } = await supabaseClient.rpc('api_create_project', payload);
+                    if (error) throw error;
+                    showToast('Sucesso', 'Projeto criado com sucesso!', 'success');
+                }
+                
+                closeModal('modalProject');
+                await loadProjects();
+                if(editId) selectProject(editId); 
+            } catch (err) {
+                showToast('Erro ao Salvar', err.message, 'error');
+            } finally {
+                btn.innerHTML = 'Salvar Projeto';
+                btn.disabled = false;
+            }
+        }
+
+        function openEditProject() {
+            if(!selectedProjectId) return;
+            const p = activeProjects.find(x => x.id === selectedProjectId);
+            
+            document.getElementById('formProject').reset();
+            document.getElementById('p_id_edit').value = p.id;
+            document.getElementById('p_title').value = p.title;
+            document.getElementById('p_req_type').value = p.req_type;
+            document.getElementById('p_target').value = p.target_vehicles;
+            document.getElementById('p_req').value = p.requirements || '';
+            document.getElementById('p_rev').value = p.revenue_value || '';
+            document.getElementById('p_cost').value = p.cost_value || '';
+            document.getElementById('p_dur_type').value = p.duration_type;
+            
+            const fpStart = document.getElementById('p_start')._flatpickr;
+            if(fpStart && p.start_date) fpStart.setDate(p.start_date);
+            const fpEnd = document.getElementById('p_end')._flatpickr;
+            if(fpEnd && p.end_date) fpEnd.setDate(p.end_date);
+
+            document.getElementById('modalProjectTitle').innerHTML = '<i class="ph ph-pencil-simple text-indigo-600"></i> Editar Projeto';
+            document.getElementById('modalProject').classList.remove('hidden');
+        }
+
+        async function archiveProject() {
+            if(!selectedProjectId) return;
+            if(!confirm('Tem certeza que deseja arquivar este projeto?')) return;
+            
+            try {
+                await supabaseClient.rpc('api_archive_project', { p_id: selectedProjectId });
+                showToast('Sucesso', 'Projeto arquivado.', 'info');
+                selectedProjectId = null;
+                document.getElementById('emptyWorkspace').classList.remove('hidden');
+                document.getElementById('projectWorkspace').classList.add('hidden');
+                await loadProjects();
+            } catch(e) {
+                showToast('Erro', 'Não foi possível arquivar.', 'error');
+            }
+        }
+
+        async function selectProject(id) {
+            selectedProjectId = id;
+            renderProjectsList(activeProjects); 
+            
+            const p = activeProjects.find(x => x.id === id);
+            document.getElementById('emptyWorkspace').classList.add('hidden');
+            const ws = document.getElementById('projectWorkspace');
+            ws.classList.remove('hidden');
+            
+            document.getElementById('wTitle').innerText = p.title;
+            document.getElementById('wType').innerText = p.req_type.replace('_', ' ');
+            document.getElementById('wReq').innerText = p.requirements || 'Sem requisitos detalhados.';
+            document.getElementById('wTarget').innerText = p.target_vehicles;
+            document.getElementById('wRev').innerText = p.revenue_value || 'Não definido';
+            document.getElementById('wCost').innerText = p.cost_value || 'Não definido';
+
+            const badge = document.getElementById('wStatusBadge');
+            if(p.status === 'arquivado') {
+                badge.classList.remove('hidden');
+                badge.className = 'text-xs font-bold px-2 py-1 rounded uppercase tracking-wide bg-slate-200 text-slate-700';
+                badge.innerText = 'Arquivado';
+                document.getElementById('btnArchiveProject').classList.add('hidden');
+            } else {
+                badge.classList.add('hidden');
+                document.getElementById('btnArchiveProject').classList.remove('hidden');
+            }
+            
+            await loadVehicles();
+        }
+
+        // --- DIVULGAÇÃO & HISTÓRICO ---
+        function openOutreach() {
+            if(!selectedProjectId) return;
+            const p = activeProjects.find(x => x.id === selectedProjectId);
+            const methods = p.outreach_methods || [];
+            
+            document.querySelectorAll('#outreachOptions input[type="checkbox"]').forEach(cb => {
+                cb.checked = methods.includes(cb.value);
+            });
+            document.getElementById('modalOutreach').classList.remove('hidden');
+        }
+
+        async function saveOutreach() {
+            const selected = Array.from(document.querySelectorAll('#outreachOptions input[type="checkbox"]:checked')).map(cb => cb.value);
+            const btn = document.getElementById('btnSaveOutreach');
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i>';
+            btn.disabled = true;
+
+            try {
+                await supabaseClient.rpc('api_save_outreach', { p_id: selectedProjectId, p_methods: selected });
+                showToast('Sucesso', 'Canais de divulgação salvos!', 'success');
+                closeModal('modalOutreach');
+                await loadProjects(); 
+            } catch(e) {
+                showToast('Erro', e.message, 'error');
+            } finally {
+                btn.innerHTML = 'Salvar';
+                btn.disabled = false;
+            }
+        }
+
+        async function openHistory() {
+            if(!selectedProjectId) return;
+            const timeline = document.getElementById('historyTimeline');
+            timeline.innerHTML = '<div class="text-center text-slate-400 py-4"><i class="ph ph-spinner animate-spin"></i> Carregando...</div>';
+            document.getElementById('modalHistory').classList.remove('hidden');
+
+            const { data, error } = await supabaseClient.rpc('api_get_project_history', { p_project_id: selectedProjectId });
+            
+            if(error || !data || data.length === 0) {
+                timeline.innerHTML = '<p class="text-slate-500 text-sm py-4">Nenhum histórico encontrado.</p>';
+                return;
+            }
+
+            timeline.innerHTML = data.map(item => `
+                <div class="relative pl-6">
+                    <div class="absolute -left-2 top-1.5 w-4 h-4 bg-indigo-500 rounded-full border-4 border-slate-50"></div>
+                    <div class="mb-1 text-xs text-slate-400 font-medium">${formatDate(item.created_at)} &bull; ${item.user_email}</div>
+                    <div class="text-sm font-bold text-slate-800">${item.action}</div>
+                    <div class="text-sm text-slate-600 mt-0.5">${item.details || ''}</div>
+                </div>
+            `).join('');
+        }
+        
+        // --- CHAT DO PROJETO ---
+        async function openProjectChat() {
+            if(!selectedProjectId) return;
+            document.getElementById('modalProjectChat').classList.remove('hidden');
+            await loadProjectChat();
+        }
+
+        async function loadProjectChat() {
+            const container = document.getElementById('projectChatContainer');
+            container.innerHTML = '<div class="text-center text-slate-400 py-4"><i class="ph ph-spinner animate-spin"></i> Carregando...</div>';
+            
+            const { data, error } = await supabaseClient.rpc('api_get_project_comments', { p_project_id: selectedProjectId });
+            
+            if(error) {
+                container.innerHTML = '<p class="text-red-500 text-sm py-4">Erro ao carregar chat.</p>';
+                return;
+            }
+            
+            if(!data || data.length === 0) {
+                container.innerHTML = '<p class="text-slate-500 text-sm text-center italic mt-10">Nenhuma mensagem. Inicie a conversa!</p>';
+                return;
+            }
+
+            container.innerHTML = data.map(item => {
+                const isMe = item.user_email === currentUser.email;
+                const parsedContent = marked.parse(item.content);
+                return `
+                    <div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}">
+                        <span class="text-[10px] text-slate-400 font-medium mb-1 px-1">${isMe ? 'Você' : item.user_email} &bull; ${formatDateTime(item.created_at)}</span>
+                        <div class="prose prose-sm max-w-[85%] px-4 py-2 rounded-2xl ${isMe ? 'bg-emerald-600 text-white rounded-tr-none' : 'bg-white border border-slate-200 text-slate-700 rounded-tl-none'} shadow-sm">
+                            ${parsedContent}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            container.scrollTop = container.scrollHeight;
+        }
+
+        async function addProjectComment() {
+            const input = document.getElementById('p_new_comment');
+            const content = input.value.trim();
+            if(!content) return;
+
+            const btn = document.getElementById('btnSendPComment');
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i>';
+            btn.disabled = true;
+
+            try {
+                await supabaseClient.rpc('api_add_project_comment', { p_project_id: selectedProjectId, p_content: content });
+                input.value = '';
+                await loadProjectChat();
+            } catch(e) {
+                showToast('Erro', e.message, 'error');
+            } finally {
+                btn.innerHTML = '<i class="ph ph-paper-plane-right"></i> Enviar';
+                btn.disabled = false;
+            }
+        }
+
+        // --- VEÍCULOS / CAPTAÇÃO E TIMELINE DE OBSERVAÇÕES ---
+        async function loadVehicles() {
+            if(!selectedProjectId) return;
+            const loadEl = document.getElementById('workspaceLoading');
+            loadEl.classList.remove('hidden');
+
+            const { data, error } = await supabaseClient.rpc('api_get_vehicles', { p_project_id: selectedProjectId });
+            loadEl.classList.add('hidden');
+
+            if (error) {
+                showToast('Erro', 'Falha ao carregar veículos', 'error');
+                return;
+            }
+            activeVehicles = data || [];
+            document.getElementById('wCaptured').innerText = activeVehicles.filter(v=>v.status !== 'rejeitado').length;
+            renderKanban();
+        }
+
+        function renderKanban() {
+            const cols = ['negociacao', 'cadastro', 'aprovado'];
+            cols.forEach(c => {
+                document.getElementById(`col_${c}`).innerHTML = '';
+                document.getElementById(`count_${c}`).innerText = '0';
+            });
+
+            activeVehicles.forEach(v => {
+                if(!cols.includes(v.status)) return;
+                
+                const col = document.getElementById(`col_${v.status}`);
+                const count = document.getElementById(`count_${v.status}`);
+                count.innerText = parseInt(count.innerText) + 1;
+
+                const card = document.createElement('div');
+                card.className = "bg-white p-3 rounded-lg border border-slate-200 shadow-sm cursor-grab active:cursor-grabbing hover:shadow transition-shadow relative group";
+                card.draggable = currentProfile.role === 'operacional';
+                card.dataset.id = v.id;
+                
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-1">
+                        <span class="text-xs font-mono font-bold text-slate-500 bg-slate-100 px-1 rounded">${v.plates}</span>
+                        ${v.conditions_type === 'diferenciada' ? '<i class="ph-fill ph-star text-amber-400 text-xs" title="Condição Diferenciada"></i>' : ''}
+                    </div>
+                    <h4 class="font-bold text-sm text-slate-800 leading-tight mb-2">${v.cooperado_name}</h4>
+                    <div class="flex justify-between items-end text-xs text-slate-500">
+                        <span>${v.negotiated_value ? toBRL(v.negotiated_value) : 'Valor pendente'}</span>
+                    </div>
+                    <button onclick="openVehicleModal('${v.status}', '${v.id}')" class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1 bg-indigo-50 text-indigo-600 rounded hover:bg-indigo-100">
+                        <i class="ph ph-pencil-simple"></i>
+                    </button>
+                `;
+                
+                card.addEventListener('dragstart', handleDragStart);
+                card.addEventListener('dragend', handleDragEnd);
+                col.appendChild(card);
+            });
+        }
+
+        let draggedCard = null;
+        function handleDragStart(e) { draggedCard = this; setTimeout(() => this.classList.add('dragging'), 0); }
+        function handleDragEnd(e) { this.classList.remove('dragging'); draggedCard = null; }
+
+        function setupDragAndDrop() {
+            const columns = document.querySelectorAll('.kanban-col');
+            columns.forEach(col => {
+                col.addEventListener('dragover', e => {
+                    e.preventDefault();
+                    if(currentProfile?.role !== 'operacional') return;
+                    col.classList.add('drag-over');
+                });
+                col.addEventListener('dragleave', () => col.classList.remove('drag-over'));
+                col.addEventListener('drop', async e => {
+                    e.preventDefault();
+                    col.classList.remove('drag-over');
+                    if (draggedCard && currentProfile?.role === 'operacional') {
+                        const newStatus = col.dataset.status;
+                        const vId = draggedCard.dataset.id;
+                        const vehicle = activeVehicles.find(v => v.id === vId);
+                        
+                        if(vehicle.status !== newStatus) {
+                            col.appendChild(draggedCard);
+                            vehicle.status = newStatus;
+                            renderKanban(); 
+                            
+                            try {
+                                await supabaseClient.rpc('api_update_vehicle_status', { p_id: vId, p_status: newStatus });
+                                showToast('Status atualizado', `Veículo movido para ${newStatus}`, 'info');
+                                await loadProjects(); // para atualizar os contadores na sidebar
+                            } catch (err) {
+                                showToast('Erro', err.message, 'error');
+                                loadVehicles(); 
+                            }
+                        }
+                    }
+                });
+            });
+        }
+
+        function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+        async function openVehicleModal(status, id = null) {
+            const form = document.getElementById('formVehicle');
+            form.reset();
+            document.getElementById('v_status').value = status;
+            document.getElementById('v_id').value = '';
+            
+            toggleCustomCond();
+
+            const statusColors = {
+                negociacao: 'bg-amber-100 text-amber-800',
+                cadastro: 'bg-purple-100 text-purple-800', aprovado: 'bg-emerald-100 text-emerald-800'
+            };
+            const badge = document.getElementById('v_status_badge');
+            badge.className = `px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${statusColors[status] || 'bg-slate-200 text-slate-800'}`;
+            badge.innerText = status;
+
+            // Se for novo veículo, a área de observações fica bloqueada para exigir o salvamento primário
+            if (!id) {
+                document.getElementById('v_obs_timeline').innerHTML = '<p class="text-sm text-slate-400 italic text-center mt-6">Salve a ficha primeiro para liberar as anotações.</p>';
+                document.getElementById('v_obs_input_area').classList.add('hidden');
+                document.getElementById('v_obs_disabled_msg').classList.remove('hidden');
+            } else {
+                const v = activeVehicles.find(x => x.id === id);
+                if(v) {
+                    document.getElementById('v_id').value = v.id;
+                    document.getElementById('v_name').value = v.cooperado_name;
+                    document.getElementById('v_plates').value = v.plates;
+                    document.getElementById('v_value').value = v.negotiated_value || '';
+                    document.getElementById('v_cond_type').value = v.conditions_type || 'padrao';
+                    document.getElementById('v_custom').value = v.custom_conditions || '';
+                    
+                    const fp = document.getElementById('v_start')._flatpickr;
+                    if(fp && v.start_date_forecast) fp.setDate(v.start_date_forecast);
+
+                    toggleCustomCond();
+                }
+                document.getElementById('v_obs_input_area').classList.remove('hidden');
+                document.getElementById('v_obs_disabled_msg').classList.add('hidden');
+                await loadVehicleObservations(id);
+            }
+
+            const canEdit = currentProfile?.role === 'operacional';
+            const inputs = form.querySelectorAll('input, select');
+            inputs.forEach(i => i.disabled = !canEdit);
+            document.getElementById('v_new_obs').disabled = !canEdit;
+            document.getElementById('btnSendVObs').classList.toggle('hidden', !canEdit);
+            document.getElementById('btnSaveVehicle').classList.toggle('hidden', !canEdit);
+
+            document.getElementById('modalVehicle').classList.remove('hidden');
+        }
+
+        async function loadVehicleObservations(vId) {
+            const tl = document.getElementById('v_obs_timeline');
+            tl.innerHTML = '<div class="text-center text-slate-400 py-4"><i class="ph ph-spinner animate-spin"></i> Carregando...</div>';
+            
+            const { data, error } = await supabaseClient.rpc('api_get_vehicle_observations', { p_vehicle_id: vId });
+            
+            if(error) { tl.innerHTML = '<p class="text-sm text-red-500">Erro ao carregar histórico.</p>'; return; }
+            if(!data || data.length === 0) { tl.innerHTML = '<p class="text-sm text-slate-500 italic text-center mt-6">Nenhuma anotação neste veículo.</p>'; return; }
+
+            tl.innerHTML = data.map(obs => {
+                return `
+                <div class="bg-white p-3 rounded-lg border border-slate-200 shadow-sm relative">
+                    <div class="flex justify-between items-start mb-2">
+                        <span class="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">${obs.user_email}</span>
+                        <span class="text-[10px] text-slate-400 font-medium">${formatDateTime(obs.created_at)}</span>
+                    </div>
+                    <div class="prose prose-sm max-w-none text-slate-700 leading-snug text-sm">
+                        ${marked.parse(obs.content)}
+                    </div>
+                </div>
+                `;
+            }).join('');
+        }
+
+        async function addVehicleObservation() {
+            const vId = document.getElementById('v_id').value;
+            const input = document.getElementById('v_new_obs');
+            const content = input.value.trim();
+            if(!vId || !content) return;
+
+            const btn = document.getElementById('btnSendVObs');
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i>';
+            btn.disabled = true;
+
+            try {
+                await supabaseClient.rpc('api_add_vehicle_observation', { p_vehicle_id: vId, p_content: content });
+                input.value = '';
+                await loadVehicleObservations(vId);
+            } catch(e) {
+                showToast('Erro', e.message, 'error');
+            } finally {
+                btn.innerHTML = 'Registrar';
+                btn.disabled = false;
+            }
+        }
+
+        function toggleCustomCond() {
+            const type = document.getElementById('v_cond_type').value;
+            const div = document.getElementById('div_custom_cond');
+            if(type === 'diferenciada') div.classList.remove('hidden');
+            else div.classList.add('hidden');
+        }
+
+        async function saveVehicle() {
+            if(!document.getElementById('formVehicle').checkValidity()) {
+                document.getElementById('formVehicle').reportValidity();
+                return;
+            }
+
+            const btn = document.getElementById('btnSaveVehicle');
+            btn.innerHTML = '<i class="ph ph-spinner animate-spin"></i>';
+            btn.disabled = true;
+
+            const payload = {
+                p_id: document.getElementById('v_id').value || null,
+                p_project_id: selectedProjectId,
+                p_cooperado_name: document.getElementById('v_name').value,
+                p_plates: document.getElementById('v_plates').value.toUpperCase(),
+                p_negotiated_value: parseFloat(document.getElementById('v_value').value) || null,
+                p_status: document.getElementById('v_status').value,
+                p_start_date_forecast: document.getElementById('v_start').value || null,
+                p_conditions_type: document.getElementById('v_cond_type').value,
+                p_custom_conditions: document.getElementById('v_custom').value,
+                p_observation: '' // Mantido vazio pois agora usamos a nova tabela de observações
+            };
+
+            try {
+                const { error } = await supabaseClient.rpc('api_upsert_vehicle', payload);
+                if (error) throw error;
+                showToast('Sucesso', 'Ficha salva com sucesso!', 'success');
+                closeModal('modalVehicle');
+                await loadVehicles();
+                await loadProjects(); // atualizar contadores sidebar
+            } catch (err) {
+                showToast('Erro', err.message, 'error');
+            } finally {
+                btn.innerHTML = 'Salvar Ficha';
+                btn.disabled = false;
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", () => {
+            checkAuth();
+        });
+    </script>
+</body>
+</html>
